@@ -120,7 +120,7 @@ class SubtitleOverlay(private val ctx: Context, private val prefs: Prefs) {
         switchTo(id)
         if (id != curId) return
         curJa = ja
-        if (isFinal) curFinal = true
+        curFinal = isFinal
         render()
     }
 
@@ -133,8 +133,9 @@ class SubtitleOverlay(private val ctx: Context, private val prefs: Prefs) {
             bump(); return
         }
         switchTo(id)
+        if (!isFinal && curFinal && curKo.isNotEmpty()) return // 확정 번역을 늦게 온 중간 번역이 덮지 않게
         curKo = ko
-        if (isFinal) curFinal = true
+        curFinal = isFinal
         render()
     }
 

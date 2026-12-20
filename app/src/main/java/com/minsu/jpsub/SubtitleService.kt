@@ -97,7 +97,7 @@ class SubtitleService : Service(), Sink {
         overlay = SubtitleOverlay(this, prefs).also {
             if (!it.show()) status("⚠ 오버레이 권한이 없어서 자막을 토스트로 대신 보여줄게요", true)
         }
-        translator = SubTranslator(prefs.translator).also { tr ->
+        translator = SubTranslator(prefs.translator, prefs).also { tr ->
             tr.onError = { msg -> status(msg, true) }
             if (prefs.translator != "off") {
                 status("⏳ 번역 모델 확인/받는 중… (처음엔 1~2분)", true)
@@ -136,33 +136,83 @@ class SubtitleService : Service(), Sink {
         main.post { overlay?.setLevel(rms) }
     }
 
+    // ---- 지연 측정 / 확정 처리 (메인 스레드에서만 사용) ----
+    private val finalized = HashMap<Long, String>()   // 문장 번호 → 이미 확정 번역한 일본어
+    private var lastPartialAtMs = 0L                  // 마지막 중간 결과 시각 ≈ 말이 끝난 시각
+    private var latencySum = 0L
+    private var latencyN = 0
+    private var lastLatency = -1L
+    private var stableRunnable: Runnable? = null
+
     override fun recognized(id: Long, ja: String, isFinal: Boolean, ms: Long, audioSec: Float) {
         lastAsrMs = ms
         if (audioSec > 0) lastRtf = ms / 1000f / audioSec
-        main.post {
-            overlay?.setJa(id, ja, isFinal)
-            updateDebug()
-            if (prefs.translator == "off" && isFinal && overlay?.isShown != true) showToast(ja, true)
+        main.post { onRecognized(id, ja, isFinal) }
+    }
+
+    private fun onRecognized(id: Long, ja: String, isFinal: Boolean) {
+        val ov = overlay
+        val tr = translator ?: return
+        if (isFinal) {
+            stableRunnable?.let { main.removeCallbacks(it) }
+            ov?.setJa(id, ja, true)
+            if (prefs.translator == "off") {
+                if (ov?.isShown != true) showToast(ja, true)
+                markLatency(); updateDebug(); return
+            }
+            if (finalized[id] == normJa(ja)) { updateDebug(); return } // 안정 확정 때 이미 번역함
+            confirm(id, ja)
+            return
         }
-        // 중간 결과 번역은 0.4초에 한 번만 (구글 인식은 중간 결과가 아주 자주 옴)
-        val now = System.currentTimeMillis()
-        if (!isFinal && now - lastPartialTrAt < 400) return
-        if (!isFinal) lastPartialTrAt = now
-        translator?.translate(ja, isFinal, id) { ko, trMs ->
-            lastTrMs = trMs
+        // 중간 결과
+        lastPartialAtMs = System.currentTimeMillis()
+        if (finalized[id] != null && finalized[id] != normJa(ja)) finalized.remove(id) // 말이 이어짐
+        ov?.setJa(id, ja, false)
+        tr.partial(ja) { ko, trMs ->
+            main.post { if (finalized[id] == null) overlay?.setKo(id, ko, false); lastTrMs = trMs; updateDebug() }
+        }
+        // 구글 인식: 중간 결과가 잠깐 안 바뀌면 문장 끝으로 보고 바로 확정
+        if (prefs.engine == "google" && prefs.stableMs > 0) {
+            stableRunnable?.let { main.removeCallbacks(it) }
+            val r = Runnable { if (finalized[id] == null) { overlay?.setJa(id, ja, true); confirm(id, ja) } }
+            stableRunnable = r
+            main.postDelayed(r, prefs.stableMs.toLong())
+        }
+        updateDebug()
+    }
+
+    private fun confirm(id: Long, ja: String) {
+        finalized[id] = normJa(ja)
+        if (finalized.size > 50) finalized.keys.sorted().take(25).forEach { finalized.remove(it) }
+        translator?.final(ja) { ko, trMs, _ ->
             main.post {
-                overlay?.setKo(id, ko, isFinal)
+                if (finalized[id] != normJa(ja)) return@post // 그 사이 말이 이어져 문장이 바뀜
+                lastTrMs = trMs
+                overlay?.setKo(id, ko, true)
+                markLatency()
                 updateDebug()
-                if (isFinal && overlay?.isShown != true) showToast(ko, true)
+                if (overlay?.isShown != true) showToast(ko, true)
             }
         }
     }
+
+    private fun markLatency() {
+        if (lastPartialAtMs == 0L) return
+        val l = System.currentTimeMillis() - lastPartialAtMs
+        if (l in 0..15000) { lastLatency = l; latencySum += l; latencyN++ }
+    }
+
+    private val normRe = Regex("[\\s、。！？!?,.・「」『』…〜~]")
+    private fun normJa(s: String) = s.replace(normRe, "")
 
     @Volatile private var asrInfoStr = ""
     override fun asrInfo(s: String) { asrInfoStr = s; main.post { updateDebug() } }
 
     private fun updateDebug() {
-        overlay?.setDebug(if (prefs.engine == "google") "구글 인식 · $asrInfoStr · 번역 ${if (lastTrMs < 0) "-" else "${lastTrMs}ms"}" else "${if (android.os.Process.is64Bit()) "64bit" else "32bit"} · 인식 ${lastAsrMs}ms (RTF ${"%.2f".format(lastRtf)}) · 번역 ${if (lastTrMs < 0) "-" else "${lastTrMs}ms"}")
+        val tr = translator
+        val lat = if (lastLatency < 0) "-" else "${lastLatency}ms (평균 ${if (latencyN > 0) latencySum / latencyN else 0})"
+        val hit = if (tr != null && tr.finals > 0) " · 미리번역 적중 ${tr.cacheHits}/${tr.finals}" else ""
+        overlay?.setDebug(if (prefs.engine == "google") "말끝→한국어 $lat$hit · 번역 ${if (lastTrMs < 0) "-" else "${lastTrMs}ms"}\n구글 $asrInfoStr" else "${if (android.os.Process.is64Bit()) "64bit" else "32bit"} · 인식 ${lastAsrMs}ms (RTF ${"%.2f".format(lastRtf)}) · 번역 ${if (lastTrMs < 0) "-" else "${lastTrMs}ms"}")
     }
 
     private fun showToast(msg: String, long: Boolean) {

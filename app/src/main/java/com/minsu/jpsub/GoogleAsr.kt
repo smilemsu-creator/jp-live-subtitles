@@ -56,16 +56,37 @@ class GoogleAsr(private val ctx: Context, private val sink: Sink) {
         }
     }
 
+    // 재연결하는 사이 소리가 빠지지 않게 최근 0.6초를 보관했다가 새 세션 앞에 넣어줌
+    private val ringLock = Any()
+    private val ring = java.util.ArrayDeque<ByteArray>()
+    private var ringBytes = 0
+    private val ringMax = Pipeline.SR * 2 * 6 / 10
+    @Volatile private var needReplay = false
+
     /** 캡처 스레드가 아닌 쪽(인식 스레드)에서 부를 것: 파이프가 차면 잠깐 막힐 수 있음 */
     fun write(samples: FloatArray) {
+        val b = toPcm(samples)
+        synchronized(ringLock) {
+            ring.addLast(b); ringBytes += b.size
+            while (ringBytes > ringMax && ring.size > 1) ringBytes -= ring.removeFirst().size
+        }
         val o = out ?: return
+        if (needReplay) {
+            needReplay = false
+            val old = synchronized(ringLock) { ring.toList().dropLast(1) }
+            try { for (x in old) o.write(x) } catch (_: IOException) {}
+        }
+        try { o.write(b) } catch (_: IOException) { /* 세션이 바뀌는 중 */ }
+    }
+
+    private fun toPcm(samples: FloatArray): ByteArray {
         val b = ByteArray(samples.size * 2)
         for (i in samples.indices) {
             val v = (samples[i].coerceIn(-1f, 1f) * 32767f).toInt()
             b[2 * i] = (v and 0xff).toByte()
             b[2 * i + 1] = ((v shr 8) and 0xff).toByte()
         }
-        try { o.write(b) } catch (_: IOException) { /* 세션이 바뀌는 중 */ }
+        return b
     }
 
     private fun closePipe() {
@@ -89,6 +110,7 @@ class GoogleAsr(private val ctx: Context, private val sink: Sink) {
         val pipe = ParcelFileDescriptor.createPipe()
         readFd = pipe[0]
         out = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
+        needReplay = restarts > 0
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ja-JP")

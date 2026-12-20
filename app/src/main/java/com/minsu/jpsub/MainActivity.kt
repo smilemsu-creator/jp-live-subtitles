@@ -35,7 +35,7 @@ class MainActivity : Activity() {
         const val REQ_AUDIO = 3
 
         /** 첫 화면 업데이트 알림 */
-        const val CHANGES = "b7: 구글 온라인 번역 모드에서 중간 자막은 기기 안 번역(빠름), 확정 문장만 구글 · 구글 인식 진단 표시(중간결과 횟수/확정 지연/재연결) · b6: 구글 온라인 인식"
+        const val CHANGES = "b8 지연 줄이기: 번역 연결 재사용·미리 연결 / 말하는 도중 미리 번역 → 확정 즉시 표시 / 중간 결과가 안 바뀌면 바로 확정 / 재연결 때 소리 유실 방지 / 말끝→한국어 지연 측정 표시"
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -123,6 +123,12 @@ class MainActivity : Activity() {
         btn("showJa", "") { prefs.showJa = !prefs.showJa; refresh(); restartHint() }
         btn("font", "") { prefs.fontSize = (prefs.fontSize + 1) % 4; refresh(); restartHint() }
         btn("pos", "") { prefs.position = 1 - prefs.position; refresh(); restartHint() }
+        btn("stable", "") {
+            prefs.stableMs = when (prefs.stableMs) { 300 -> 450; 450 -> 700; 700 -> 0; else -> 300 }
+            refresh(); restartHint()
+        }
+        btn("fastPartial", "") { prefs.fastPartial = !prefs.fastPartial; refresh(); restartHint() }
+        btn("spec", "") { prefs.speculative = !prefs.speculative; refresh(); restartHint() }
         btn("silence", "") {
             prefs.silenceMs = when (prefs.silenceMs) { 200 -> 300; 300 -> 500; 500 -> 800; else -> 200 }
             refresh(); restartHint()
@@ -169,7 +175,10 @@ class MainActivity : Activity() {
         buttons["showJa"]?.text = "일본어 원문 같이 보기: ${if (prefs.showJa) "켬" else "끔"}"
         buttons["font"]?.text = "글자 크기: ${prefs.fontName()}"
         buttons["pos"]?.text = "자막 위치: ${if (prefs.position == 0) "아래" else "위"}"
-        buttons["silence"]?.text = "문장 끊는 침묵: ${prefs.silenceMs}ms (짧을수록 빨리 확정)"
+        buttons["stable"]?.text = "[구글] 문장 확정 기다림: ${if (prefs.stableMs == 0) "끔 (구글 판단만)" else "${prefs.stableMs}ms (중간 결과가 이만큼 안 바뀌면 바로 확정)"}"
+        buttons["fastPartial"]?.text = "중간 자막을 기기 안 번역으로 먼저 보이기: ${if (prefs.fastPartial) "켬" else "끔"}"
+        buttons["spec"]?.text = "말하는 도중 미리 번역해두기(확정 즉시 표시): ${if (prefs.speculative) "켬" else "끔"}"
+        buttons["silence"]?.text = "[기기 안] 문장 끊는 침묵: ${prefs.silenceMs}ms (짧을수록 빨리 확정)"
         buttons["partial"]?.text = "중간 자막 간격: ${if (prefs.partialMs == 0) "끔" else "${prefs.partialMs}ms (짧을수록 빠름·CPU↑)"}"
         buttons["maxSpeech"]?.text = "한 문장 최대 길이: ${prefs.maxSpeechSec}초"
         buttons["threads"]?.text = "인식 CPU 코어 수: ${prefs.threads}"

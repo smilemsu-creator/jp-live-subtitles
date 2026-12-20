@@ -66,6 +66,21 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("maxSpeech", 5)
         set(v) = sp.edit().putInt("maxSpeech", v).apply()
 
+    /** 중간 자막을 기기 안 번역으로 먼저 보여주기 */
+    var fastPartial: Boolean
+        get() = sp.getBoolean("fastPartial", true)
+        set(v) = sp.edit().putBoolean("fastPartial", v).apply()
+
+    /** 말하는 도중 미리 구글 번역해두기 (확정 시 즉시 표시) */
+    var speculative: Boolean
+        get() = sp.getBoolean("spec", true)
+        set(v) = sp.edit().putBoolean("spec", v).apply()
+
+    /** 구글 인식: 중간 결과가 이 시간(ms) 동안 안 바뀌면 문장 끝으로 보고 바로 확정. 0이면 끔 */
+    var stableMs: Int
+        get() = sp.getInt("stable", 450)
+        set(v) = sp.edit().putInt("stable", v).apply()
+
     fun fontSp(): Float = when (fontSize) { 0 -> 20f; 1 -> 28f; 2 -> 36f; else -> 46f }
     fun fontName(): String = when (fontSize) { 0 -> "작게"; 1 -> "보통"; 2 -> "크게"; else -> "아주 크게" }
     fun translatorName(): String = when (translator) {
