@@ -185,6 +185,6 @@ class SubtitleOverlay(private val ctx: Context, private val prefs: Prefs) {
 
     private fun bump() {
         main.removeCallbacks(clearer)
-        main.postDelayed(clearer, 7000)
+        main.postDelayed(clearer, 10000)
     }
 }

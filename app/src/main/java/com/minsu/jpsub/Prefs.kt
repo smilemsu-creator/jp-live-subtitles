@@ -53,12 +53,12 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putInt("partial", v).apply()
 
     var threads: Int
-        get() = sp.getInt("threads", 2)
+        get() = sp.getInt("threads", 4)
         set(v) = sp.edit().putInt("threads", v).apply()
 
     /** 한 문장 최대 길이(초). 길면 강제로 끊는다 */
     var maxSpeechSec: Int
-        get() = sp.getInt("maxSpeech", 6)
+        get() = sp.getInt("maxSpeech", 5)
         set(v) = sp.edit().putInt("maxSpeech", v).apply()
 
     fun fontSp(): Float = when (fontSize) { 0 -> 20f; 1 -> 28f; 2 -> 36f; else -> 46f }

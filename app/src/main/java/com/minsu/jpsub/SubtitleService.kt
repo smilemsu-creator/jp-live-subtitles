@@ -46,7 +46,7 @@ class SubtitleService : Service(), Sink {
     private var lastToastAt = 0L
     private var lastAsrMs = 0L
     private var lastRtf = 0f
-    private var lastTrMs = 0L
+    private var lastTrMs = -1L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -97,7 +97,11 @@ class SubtitleService : Service(), Sink {
             if (!it.show()) status("⚠ 오버레이 권한이 없어서 자막을 토스트로 대신 보여줄게요", true)
         }
         translator = SubTranslator(prefs.translator).also { tr ->
-            if (prefs.translator != "off") tr.prepare { ok, msg -> if (!ok) status(msg, true) }
+            tr.onError = { msg -> status(msg, true) }
+            if (prefs.translator != "off") {
+                status("⏳ 번역 모델 확인/받는 중… (처음엔 1~2분)", true)
+                tr.prepare { ok, msg -> status(if (ok) "✅ $msg" else "❌ $msg", true) }
+            }
         }
         pipeline = Pipeline(this, prefs, projection, this).also { it.start() }
         return START_NOT_STICKY
@@ -150,7 +154,7 @@ class SubtitleService : Service(), Sink {
     }
 
     private fun updateDebug() {
-        overlay?.setDebug("인식 ${lastAsrMs}ms (RTF ${"%.2f".format(lastRtf)}) · 번역 ${lastTrMs}ms")
+        overlay?.setDebug("인식 ${lastAsrMs}ms (RTF ${"%.2f".format(lastRtf)}) · 번역 ${if (lastTrMs < 0) "-" else "${lastTrMs}ms"}")
     }
 
     private fun showToast(msg: String, long: Boolean) {

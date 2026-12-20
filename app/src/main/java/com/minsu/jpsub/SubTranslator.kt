@@ -36,6 +36,9 @@ class SubTranslator(private val mode: String) {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, String>?) = size > 300
     }
     @Volatile private var onlineFailUntil = 0L
+    /** 번역 실패 알림 (10초에 한 번) */
+    @Volatile var onError: ((String) -> Unit)? = null
+    @Volatile private var lastErrAt = 0L
 
     /** ML Kit 일본어·한국어 모델 받기 (약 60MB, 처음 한 번). */
     fun prepare(cb: (Boolean, String) -> Unit) {
@@ -55,8 +58,16 @@ class SubTranslator(private val mode: String) {
             if (!isFinal && latestPartial.get() != reqId) return@execute
             val t0 = System.currentTimeMillis()
             val hit = synchronized(cache) { cache[text] }
-            val out = hit ?: runCatching { doTranslate(text) }.getOrNull()
-            if (out.isNullOrBlank()) return@execute
+            var err = ""
+            val out = hit ?: try { doTranslate(text) } catch (e: Exception) { err = e.message ?: e.toString(); null }
+            if (out.isNullOrBlank()) {
+                val now = System.currentTimeMillis()
+                if (now - lastErrAt > 10_000) {
+                    lastErrAt = now
+                    onError?.invoke(if (!mlkitReady && mode != "online") "❌ 번역 안 됨: ML Kit 번역 모델이 아직 준비 안 됨 ($err)" else "❌ 번역 실패: $err")
+                }
+                return@execute
+            }
             if (hit == null) synchronized(cache) { cache[text] = out }
             if (!isFinal && latestPartial.get() != reqId) return@execute
             cb(out, System.currentTimeMillis() - t0)

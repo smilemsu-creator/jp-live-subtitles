@@ -320,6 +320,8 @@ class Pipeline(
         var lastPartialLen = 0
         var lastPartialText = ""
         val window = FloatArray(win)
+        var partialOn = prefs.partialMs > 0
+        var slowWarned = false
 
         try {
             while (running) {
@@ -347,9 +349,21 @@ class Pipeline(
                         val t = System.currentTimeMillis()
                         val text = clean(decode(rec, seg.samples))
                         val ms = System.currentTimeMillis() - t
+                        val segSec = seg.samples.size / SR.toFloat()
+                        val rtf = if (segSec > 0) ms / 1000f / segSec else 0f
                         if (text.isNotEmpty()) {
                             val id = if (segId == 0L) ++segId else segId
-                            sink.recognized(id, text, true, ms, seg.samples.size / SR.toFloat())
+                            sink.recognized(id, text, true, ms, segSec)
+                        } else {
+                            sink.status("(인식 결과 없음 ${ms}ms — 음악/잡음 구간)")
+                        }
+                        if (partialOn && rtf > 0.5f) {
+                            partialOn = false
+                            sink.status("⚠ 인식이 느려서(RTF ${"%.2f".format(rtf)}) 중간 자막을 자동으로 끔", true)
+                        }
+                        if (!slowWarned && rtf > 0.9f) {
+                            slowWarned = true
+                            sink.status("⚠ 실시간보다 느림(RTF ${"%.2f".format(rtf)}) → 모델을 Tiny/SenseVoice로, CPU 코어 4로 바꿔보세요", true)
                         }
                         inSpeech = false
                         speech.clear(); preroll.clear()
@@ -359,7 +373,7 @@ class Pipeline(
                 // 중간 결과: 말하는 도중 지금까지 들은 부분을 인식
                 val interval = prefs.partialMs
                 val now = System.currentTimeMillis()
-                if (inSpeech && interval > 0 && now - lastPartialAt >= interval &&
+                if (inSpeech && partialOn && interval > 0 && now - lastPartialAt >= interval &&
                     speech.size >= SR / 2 && speech.size - lastPartialLen >= SR / 5 &&
                     queue.size < 10 // 밀려 있으면 중간 결과는 건너뜀
                 ) {

@@ -36,7 +36,7 @@ class MainActivity : Activity() {
         const val REQ_AUDIO = 3
 
         /** 첫 화면 업데이트 알림 */
-        const val CHANGES = "b2: 시작할 때 삑 소리로 재생음 캡처 자가진단 + 소리 크기 숫자 표시 (TV 글꼴에서 네모로 보이던 막대 수정)"
+        const val CHANGES = "b3: 인식이 느리면 중간 자막 자동 끔·느림 경고, CPU 코어 기본 4, 번역 실패/번역 모델 상태 토스트, 삑 소리 캡처 자가진단"
     }
 
     private val main = Handler(Looper.getMainLooper())
