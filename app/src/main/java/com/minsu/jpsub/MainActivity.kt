@@ -35,7 +35,7 @@ class MainActivity : Activity() {
         const val REQ_AUDIO = 3
 
         /** 첫 화면 업데이트 알림 */
-        const val CHANGES = "b5: 긴 자막이 화면 밖으로 나가던 것 → 자동 줄바꿈, 디버그에 32/64bit 표시 · b4: 앱 안 업데이트 수정"
+        const val CHANGES = "b6: 인식 엔진 '구글 온라인' 추가(기본) — 캡처한 소리를 구글 음성인식에 직접 넣어 크롬캐스트 CPU 없이 실시간 인식 · b5: 자막 줄바꿈"
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -106,6 +106,9 @@ class MainActivity : Activity() {
         btn("start", "▶ 자막 시작 (시작 후 홈으로 가서 TVer 등을 트세요)") { startFlow() }
         btn("stop", "■ 자막 끄기") { stopSub() }
         btn("test", "자막 테스트 (오버레이가 뜨는지 확인)") { testOverlayShow() }
+        btn("engine", "") {
+            prefs.engine = if (prefs.engine == "google") "local" else "google"; refresh(); restartHint()
+        }
         btn("model", "") {
             prefs.modelId = Models.next(prefs.modelId).id; refresh(); restartHint()
         }
@@ -157,6 +160,8 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
+        buttons["engine"]?.text = "인식 엔진: " + if (prefs.engine == "google")
+            "구글 온라인 (빠름·정확, 크롬캐스트 CPU 거의 안 씀)" else "기기 안 (오프라인, 크롬캐스트에선 느림)"
         val m = Models.byId(prefs.modelId)
         buttons["model"]?.text = "음성 모델: ${m.name}  ${if (Models.isReady(this, m)) "✓받음" else "✗안받음"}"
         buttons["translator"]?.text = "번역: ${prefs.translatorName()}"
@@ -212,7 +217,7 @@ class MainActivity : Activity() {
             toast("⚠ 오버레이 권한이 없어요. 일단 토스트로 자막을 보여줄게요 (권한 안내는 화면 참고)")
         }
         val m = Models.byId(prefs.modelId)
-        if (!Models.isReady(this, m) || !Models.vadReady(this)) {
+        if (prefs.engine == "local" && (!Models.isReady(this, m) || !Models.vadReady(this))) {
             downloadModel(then = { startFlow() }); return
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {

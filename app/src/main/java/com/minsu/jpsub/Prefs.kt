@@ -14,6 +14,11 @@ class Prefs(ctx: Context) {
         get() = str("model", Models.DEFAULT_ID)
         set(v) = put("model", v)
 
+    /** google(온라인 구글 음성인식) | local(기기 안 sherpa-onnx) */
+    var engine: String
+        get() = str("engine", "google")
+        set(v) = put("engine", v)
+
     /** mlkit | online | off */
     var translator: String
         get() = str("translator", "mlkit")

@@ -47,6 +47,7 @@ class SubtitleService : Service(), Sink {
     private var lastAsrMs = 0L
     private var lastRtf = 0f
     private var lastTrMs = -1L
+    private var lastPartialTrAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -143,6 +144,10 @@ class SubtitleService : Service(), Sink {
             updateDebug()
             if (prefs.translator == "off" && isFinal && overlay?.isShown != true) showToast(ja, true)
         }
+        // 중간 결과 번역은 0.4초에 한 번만 (구글 인식은 중간 결과가 아주 자주 옴)
+        val now = System.currentTimeMillis()
+        if (!isFinal && now - lastPartialTrAt < 400) return
+        if (!isFinal) lastPartialTrAt = now
         translator?.translate(ja, isFinal, id) { ko, trMs ->
             lastTrMs = trMs
             main.post {
@@ -154,7 +159,7 @@ class SubtitleService : Service(), Sink {
     }
 
     private fun updateDebug() {
-        overlay?.setDebug("${if (android.os.Process.is64Bit()) "64bit" else "32bit"} · 인식 ${lastAsrMs}ms (RTF ${"%.2f".format(lastRtf)}) · 번역 ${if (lastTrMs < 0) "-" else "${lastTrMs}ms"}")
+        overlay?.setDebug(if (prefs.engine == "google") "구글 인식 · 번역 ${if (lastTrMs < 0) "-" else "${lastTrMs}ms"}" else "${if (android.os.Process.is64Bit()) "64bit" else "32bit"} · 인식 ${lastAsrMs}ms (RTF ${"%.2f".format(lastRtf)}) · 번역 ${if (lastTrMs < 0) "-" else "${lastTrMs}ms"}")
     }
 
     private fun showToast(msg: String, long: Boolean) {

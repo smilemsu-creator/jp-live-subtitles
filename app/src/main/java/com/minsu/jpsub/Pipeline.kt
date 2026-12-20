@@ -268,7 +268,32 @@ class Pipeline(
 
     // ---------------- 인식 ----------------
 
+    private fun googleLoop() {
+        if (android.os.Build.VERSION.SDK_INT < 33) {
+            sink.status("❌ 구글 인식 모드는 안드로이드 13 이상 필요 → 인식 엔진을 '기기 안'으로", true); return
+        }
+        val r = openRecord() ?: run {
+            if (prefs.source == "mic" || projection == null) sink.status("❌ 마이크를 열 수 없음", true)
+            return
+        }
+        val g = GoogleAsr(ctx, sink)
+        g.start()
+        capThread = Thread({ captureLoop(r) }, "capture").apply { priority = Thread.MAX_PRIORITY; start() }
+        try {
+            while (running) {
+                val chunk = queue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                g.write(chunk)
+            }
+        } catch (_: InterruptedException) {
+        } finally {
+            running = false
+            capThread?.interrupt()
+            g.stop()
+        }
+    }
+
     private fun asrLoop() {
+        if (prefs.engine == "google") { googleLoop(); return }
         val model = Models.byId(prefs.modelId)
         val dir = Models.dir(ctx, model).absolutePath
         val vad: Vad
