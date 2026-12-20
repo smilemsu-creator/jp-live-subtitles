@@ -41,6 +41,10 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection|microphone" />
 
+        <receiver
+            android:name=".InstallReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

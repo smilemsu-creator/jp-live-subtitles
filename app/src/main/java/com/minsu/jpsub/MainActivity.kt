@@ -23,7 +23,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -36,7 +35,7 @@ class MainActivity : Activity() {
         const val REQ_AUDIO = 3
 
         /** 첫 화면 업데이트 알림 */
-        const val CHANGES = "b3: 인식이 느리면 중간 자막 자동 끔·느림 경고, CPU 코어 기본 4, 번역 실패/번역 모델 상태 토스트, 삑 소리 캡처 자가진단"
+        const val CHANGES = "b4: 앱 안 업데이트 방식 변경(파싱 오류 수정) · b3: 느리면 중간 자막 자동 끔, CPU 코어 기본 4, 번역 상태 토스트, 삑 소리 캡처 자가진단"
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -48,6 +47,7 @@ class MainActivity : Activity() {
     @Volatile private var busy = false
     private var newApkUrl: String? = null
     private var newVersion = ""
+    private var newApkSize = 0L
 
     private val buttons = mutableMapOf<String, Button>()
 
@@ -339,7 +339,9 @@ class MainActivity : Activity() {
                 var url: String? = null
                 if (assets != null) for (k in 0 until assets.length()) {
                     val a = assets.getJSONObject(k)
-                    if (a.optString("name").endsWith(".apk")) url = a.optString("browser_download_url")
+                    if (a.optString("name").endsWith(".apk")) {
+                        url = a.optString("browser_download_url"); newApkSize = a.optLong("size")
+                    }
                 }
                 if (num > versionCode() && url != null) {
                     newApkUrl = url; newVersion = tag
@@ -372,13 +374,25 @@ class MainActivity : Activity() {
                 val dir = File(cacheDir, "updates").apply { mkdirs() }
                 val f = File(dir, "jpsub.apk")
                 Models.download(url, f) { d, t -> setStatus("새 버전 받는 중 ${if (t > 0) d * 100 / t else 0}%") }
-                val uri = FileProvider.getUriForFile(this, "$packageName.files", f)
-                main.post {
-                    startActivity(Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, "application/vnd.android.package-archive")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    })
+                if (newApkSize > 0 && f.length() != newApkSize) throw Exception("받은 파일 크기가 다름 (${f.length()}/$newApkSize)")
+                setStatus("설치 준비 중…")
+                val pi = packageManager.packageInstaller
+                val params = android.content.pm.PackageInstaller.SessionParams(
+                    android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                val sid = pi.createSession(params)
+                pi.openSession(sid).use { s ->
+                    f.inputStream().use { inp ->
+                        s.openWrite("jpsub.apk", 0, f.length()).use { out ->
+                            inp.copyTo(out, 256 * 1024)
+                            s.fsync(out)
+                        }
+                    }
+                    val pend = android.app.PendingIntent.getBroadcast(
+                        this, sid, Intent(this, InstallReceiver::class.java),
+                        android.app.PendingIntent.FLAG_MUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+                    s.commit(pend.intentSender)
                 }
+                setStatus("설치 확인 창이 뜨면 '업데이트/설치'를 누르세요")
             } catch (e: Exception) {
                 setStatus("❌ 업데이트 실패: ${e.message}")
             }
