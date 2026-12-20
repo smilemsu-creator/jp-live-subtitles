@@ -163,7 +163,7 @@ class SubtitleOverlay(private val ctx: Context, private val prefs: Prefs) {
     private fun render() {
         val translating = prefs.translator != "off"
         if (translating) {
-            curTv.text = if (curKo.isEmpty()) "…" else curKo
+            curTv.text = curKo
             jaTv.text = if (prefs.showJa) curJa else ""
         } else {
             curTv.text = curJa

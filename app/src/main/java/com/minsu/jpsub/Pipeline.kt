@@ -40,7 +40,11 @@ class Pipeline(
     private val projection: MediaProjection?,
     private val sink: Sink,
 ) {
-    companion object { const val SR = 16000 }
+    companion object {
+        const val SR = 16000
+        /** 구글 음성인식 힌트 (이름 사전에서 채움) */
+        @Volatile var hints: List<String> = emptyList()
+    }
 
     @Volatile private var running = false
     private val queue = ArrayBlockingQueue<FloatArray>(1500) // 20ms × 1500 = 30초

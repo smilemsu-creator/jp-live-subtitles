@@ -47,6 +47,17 @@ class SubTranslator(private val mode: String, private val prefs: Prefs) {
     @Volatile private var lastErrAt = 0L
     @Volatile private var lastNetAt = 0L
 
+    /** 고유명사 사전 (번역 전에 이름을 한국어로 바꿈) */
+    @Volatile var dict: NameDict? = null
+    private fun pre(t: String) = dict?.apply(t) ?: t
+
+    // 무료 구글 번역이 막히지 않게: 미리 번역은 1초에 1번, 전체는 분당 40번까지
+    @Volatile private var lastSpecAt = 0L
+    @Volatile private var lastSpecLen = 0
+    private val callTimes = java.util.ArrayDeque<Long>()
+    class RateCap : Exception("분당 호출 한도")
+    @Volatile var onlineCalls = 0; private set
+
     @Volatile var cacheHits = 0; private set
     @Volatile var finals = 0; private set
 
@@ -82,16 +93,17 @@ class SubTranslator(private val mode: String, private val prefs: Prefs) {
     fun partial(text: String, cb: (String, Long) -> Unit) {
         if (mode == "off") return
         val id = seq.incrementAndGet()
-        cached(text)?.let { cb(it, 0); return }
+        cached(text)?.let { if (prefs.displayMode != "focus") cb(it, 0); return }
 
-        val useFast = mode == "mlkit" || (prefs.fastPartial && mlkitReady)
+        val showPartial = prefs.displayMode != "focus"
+        val useFast = showPartial && (mode == "mlkit" || (prefs.fastPartial && mlkitReady))
         if (useFast) {
             latestFast.set(id)
             fastExec.execute {
                 if (latestFast.get() != id) return@execute
                 val t0 = System.currentTimeMillis()
                 val hit = synchronized(fastCache) { fastCache[text] }
-                val out = hit ?: runCatching { Tasks.await(mlkit.translate(text), 3, TimeUnit.SECONDS) }.getOrNull()
+                val out = hit ?: runCatching { Tasks.await(mlkit.translate(pre(text)), 3, TimeUnit.SECONDS) }.getOrNull()
                 if (out.isNullOrBlank()) return@execute
                 synchronized(fastCache) { fastCache[text] = out }
                 if (mode == "mlkit") synchronized(goodCache) { goodCache[norm(text)] = out }
@@ -99,16 +111,28 @@ class SubTranslator(private val mode: String, private val prefs: Prefs) {
             }
         }
         // 추측 번역(온라인): 확정 문장이 같으면 바로 쓰려고 미리 받아둠
-        if (mode == "online" && prefs.speculative && System.currentTimeMillis() > onlineFailUntil) {
+        //  - 일본어가 4글자 이상 늘었거나, 0.25초 동안 안 바뀌었을 때만
+        //  - 그래도 1초에 1번까지
+        if (mode == "online" && prefs.speculative) {
             latestSpec.set(id)
-            specExec.execute {
-                if (latestSpec.get() != id) return@execute // 더 새 중간 결과가 있으면 건너뜀
-                if (cached(text) != null) return@execute
-                val t0 = System.currentTimeMillis()
-                val out = try { online(text) } catch (e: Exception) { netFail(e); null } ?: return@execute
-                synchronized(goodCache) { goodCache[norm(text)] = out }
-                if (!useFast && latestSpec.get() == id) cb(out, System.currentTimeMillis() - t0)
+            if (text.length < lastSpecLen) lastSpecLen = 0 // 새 문장
+            val now = System.currentTimeMillis()
+            val run = Runnable {
+                if (latestSpec.get() != id) return@Runnable
+                if (System.currentTimeMillis() < onlineFailUntil) return@Runnable
+                if (System.currentTimeMillis() - lastSpecAt < 1000) return@Runnable
+                if (cached(text) != null) return@Runnable
+                if (recentCalls() >= 30) return@Runnable // 확정 문장용으로 10번은 남겨둠
+                lastSpecAt = System.currentTimeMillis(); lastSpecLen = text.length
+                specExec.execute {
+                    val t0 = System.currentTimeMillis()
+                    val out = try { online(text) } catch (e: Exception) { netFail(e); null } ?: return@execute
+                    synchronized(goodCache) { goodCache[norm(text)] = out }
+                    if (showPartial && !useFast && latestSpec.get() == id) cb(out, System.currentTimeMillis() - t0)
+                }
             }
+            if (text.length - lastSpecLen >= 4 && now - lastSpecAt >= 1000) run.run()
+            else timer.schedule(run, 250, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -126,7 +150,7 @@ class SubTranslator(private val mode: String, private val prefs: Prefs) {
                 out = try { online(text) } catch (e: Exception) { netFail(e); null }
             }
             if (out.isNullOrBlank()) {
-                out = try { Tasks.await(mlkit.translate(text), 4, TimeUnit.SECONDS) } catch (e: Exception) { err = e.message ?: e.toString(); null }
+                out = try { Tasks.await(mlkit.translate(pre(text)), 4, TimeUnit.SECONDS) } catch (e: Exception) { err = e.message ?: e.toString(); null }
             }
             if (out.isNullOrBlank()) {
                 val now = System.currentTimeMillis()
@@ -142,14 +166,32 @@ class SubTranslator(private val mode: String, private val prefs: Prefs) {
     }
 
     private fun netFail(e: Exception) {
-        // 인터넷 문제면 20초 동안은 기기 안 번역으로
-        onlineFailUntil = System.currentTimeMillis() + 20_000
+        if (e is RateCap) return // 이번 것만 기기 안 번역으로
         val now = System.currentTimeMillis()
-        if (now - lastErrAt > 10_000) { lastErrAt = now; onError?.invoke("⚠ 온라인 번역 실패(${e.message}) → 잠시 기기 안 번역") }
+        val blocked = e.message?.contains("429") == true
+        // 막힘(429)이면 5분, 그 밖의 인터넷 문제면 20초 동안 기기 안 번역으로
+        onlineFailUntil = now + if (blocked) 300_000 else 20_000
+        if (now - lastErrAt > 10_000) {
+            lastErrAt = now
+            onError?.invoke(if (blocked) "⚠ 구글 번역이 잠시 막힘 → 5분간 기기 안 번역" else "⚠ 온라인 번역 실패(${e.message}) → 잠시 기기 안 번역")
+        }
+    }
+
+    private fun recentCalls(): Int = synchronized(callTimes) {
+        val now = System.currentTimeMillis()
+        while (callTimes.isNotEmpty() && now - callTimes.first > 60_000) callTimes.removeFirst()
+        callTimes.size
     }
 
     private fun online(text: String): String {
-        val q = URLEncoder.encode(text, "UTF-8")
+        synchronized(callTimes) {
+            val now = System.currentTimeMillis()
+            while (callTimes.isNotEmpty() && now - callTimes.first > 60_000) callTimes.removeFirst()
+            if (callTimes.size >= 40) throw RateCap()
+            callTimes.addLast(now)
+        }
+        onlineCalls++
+        val q = URLEncoder.encode(pre(text), "UTF-8")
         val url = URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=ko&dt=t&q=$q")
         val c = url.openConnection() as HttpURLConnection
         c.connectTimeout = 2500

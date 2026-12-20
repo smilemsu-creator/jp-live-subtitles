@@ -104,6 +104,14 @@ class SubtitleService : Service(), Sink {
                 tr.prepare { ok, msg -> status(if (ok) "✅ $msg" else "❌ $msg", true) }
             }
         }
+        if (prefs.useDict) {
+            Thread {
+                val (d, from) = NameDict.load(this)
+                translator?.dict = d
+                Pipeline.hints = d.hints
+                status("📖 이름 사전 ${d.size}개 ($from)")
+            }.start()
+        } else Pipeline.hints = emptyList()
         pipeline = Pipeline(this, prefs, projection, this).also { it.start() }
         return START_NOT_STICKY
     }
@@ -201,16 +209,35 @@ class SubtitleService : Service(), Sink {
         if (finalized[id] != null && finalized[id] != normJa(ja)) finalized.remove(id) // 말이 이어짐
         ov?.setJa(id, ja, false)
         tr.partial(ja) { ko, trMs ->
-            main.post { if (finalized[id] == null) overlay?.setKo(id, ko, false); lastTrMs = trMs; updateDebug() }
+            main.post {
+                if (finalized[id] == null && prefs.displayMode != "focus") overlay?.setKo(id, ko, false)
+                updateDebug()
+            }
         }
         // 구글 인식: 중간 결과가 잠깐 안 바뀌면 문장 끝으로 보고 바로 확정
-        if (prefs.engine == "google" && prefs.stableMs > 0) {
+        val wait = stableWait(ja)
+        if (prefs.engine == "google" && wait > 0) {
             stableRunnable?.let { main.removeCallbacks(it) }
             val r = Runnable { if (finalized[id] == null) { overlay?.setJa(id, ja, true); confirm(id, ja) } }
             stableRunnable = r
-            main.postDelayed(r, prefs.stableMs.toLong())
+            main.postDelayed(r, wait)
         }
         updateDebug()
+    }
+
+    // 문말 표현으로 끝나면 짧게, 조사·접속 표현으로 끝나면 길게 기다린 뒤 확정
+    private val endRe = Regex("(です|ます|でした|ました|ません|ですね|ますね|ですよ|ますよ|でしょう|だよ|だね|じゃん|っけ|よね|よ|ね|か|だ|た|ない|[。！？!?])$")
+    private val contRe = Regex("(けれど|けど|から|ので|のに|ながら|たら|って|は|が|を|に|で|て|と|も|の|や|へ)$")
+    private fun stableWait(ja: String): Long {
+        val m = prefs.stableMs
+        if (m == 0) return 0
+        if (m > 0) return m.toLong()
+        val t = ja.trim()
+        return when {
+            endRe.containsMatchIn(t) -> 250L
+            contRe.containsMatchIn(t) -> 600L
+            else -> 400L
+        }
     }
 
     private fun confirm(id: Long, ja: String, measure: Boolean = true) {
@@ -243,7 +270,8 @@ class SubtitleService : Service(), Sink {
     private fun updateDebug() {
         val tr = translator
         val lat = if (lastLatency < 0) "-" else "${lastLatency}ms (평균 ${if (latencyN > 0) latencySum / latencyN else 0})"
-        val hit = if (tr != null && tr.finals > 0) " · 미리번역 적중 ${tr.cacheHits}/${tr.finals}" else ""
+        val hit = (if (tr != null && tr.finals > 0) " · 미리번역 적중 ${tr.cacheHits}/${tr.finals}" else "") +
+            (if (tr != null) " · 구글번역 ${tr.onlineCalls}회" else "")
         overlay?.setDebug(if (prefs.engine == "google") "말끝→한국어 $lat$hit · 번역 ${if (lastTrMs < 0) "-" else "${lastTrMs}ms"}\n구글 $asrInfoStr" else "${if (android.os.Process.is64Bit()) "64bit" else "32bit"} · 인식 ${lastAsrMs}ms (RTF ${"%.2f".format(lastRtf)}) · 번역 ${if (lastTrMs < 0) "-" else "${lastTrMs}ms"}")
     }
 

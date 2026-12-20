@@ -77,9 +77,18 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putBoolean("spec", v).apply()
 
     /** 구글 인식: 중간 결과가 이 시간(ms) 동안 안 바뀌면 문장 끝으로 보고 바로 확정. 0이면 끔 */
-    var stableMs: Int
-        get() = sp.getInt("stable", 450)
-        set(v) = sp.edit().putInt("stable", v).apply()
+    var stableMs: Int   // -1 = 자동(문말 표현에 따라), 0 = 끔
+        get() = sp.getInt("stable2", -1)
+        set(v) = sp.edit().putInt("stable2", v).apply()
+
+    /** focus: 말하는 중엔 일본어만, 한국어는 확정 때 / speed: 중간 한국어도 표시 */
+    var displayMode: String
+        get() = str("display", "focus")
+        set(v) = put("display", v)
+
+    var useDict: Boolean
+        get() = sp.getBoolean("dict", true)
+        set(v) = sp.edit().putBoolean("dict", v).apply()
 
     /** [구글] 긴 말은 절(けど·から·です 등) 단위로 앞부분을 먼저 확정 */
     var clauseLock: Boolean

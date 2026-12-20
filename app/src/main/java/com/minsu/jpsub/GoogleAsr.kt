@@ -129,6 +129,9 @@ class GoogleAsr(private val ctx: Context, private val sink: Sink) {
             // 소리를 계속 넣는 동안 세션 유지, 문장마다 onSegmentResults
             putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 400L)
+            // 출연자 이름 등 힌트 (지원 안 하는 기기는 무시함)
+            if (Pipeline.hints.isNotEmpty())
+                putStringArrayListExtra("android.speech.extra.BIASING_STRINGS", ArrayList(Pipeline.hints))
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 300L)
         }
         sessionStart = System.currentTimeMillis()

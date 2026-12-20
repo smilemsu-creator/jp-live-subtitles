@@ -35,7 +35,7 @@ class MainActivity : Activity() {
         const val REQ_AUDIO = 3
 
         /** 첫 화면 업데이트 알림 */
-        const val CHANGES = "b9: 긴 말을 절(けど·から·です 등) 단위로 먼저 확정해 흰 자막으로 올림 · 중간 결과 간격(평균/최대 ms) 표시 · b8: 미리 번역·연결 재사용·0.45초 안정 확정·말끝→한국어 지연 표시"
+        const val CHANGES = "b10: 집중 모드(기본) · 문장 끝 자동 판단(です 0.25초/けど 0.6초) · 이름 사전(千鳥→치도리 등)+인식 힌트 · 구글 번역 막힘 방지(미리 번역 1초 1회, 분당 40회, 막히면 5분 기기 안 번역)"
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -123,8 +123,10 @@ class MainActivity : Activity() {
         btn("showJa", "") { prefs.showJa = !prefs.showJa; refresh(); restartHint() }
         btn("font", "") { prefs.fontSize = (prefs.fontSize + 1) % 4; refresh(); restartHint() }
         btn("pos", "") { prefs.position = 1 - prefs.position; refresh(); restartHint() }
+        btn("display", "") { prefs.displayMode = if (prefs.displayMode == "focus") "speed" else "focus"; refresh(); restartHint() }
+        btn("dict", "") { prefs.useDict = !prefs.useDict; refresh(); restartHint() }
         btn("stable", "") {
-            prefs.stableMs = when (prefs.stableMs) { 300 -> 450; 450 -> 700; 700 -> 0; else -> 300 }
+            prefs.stableMs = when (prefs.stableMs) { -1 -> 300; 300 -> 450; 450 -> 700; 700 -> 0; else -> -1 }
             refresh(); restartHint()
         }
         btn("clause", "") { prefs.clauseLock = !prefs.clauseLock; refresh(); restartHint() }
@@ -176,7 +178,14 @@ class MainActivity : Activity() {
         buttons["showJa"]?.text = "일본어 원문 같이 보기: ${if (prefs.showJa) "켬" else "끔"}"
         buttons["font"]?.text = "글자 크기: ${prefs.fontName()}"
         buttons["pos"]?.text = "자막 위치: ${if (prefs.position == 0) "아래" else "위"}"
-        buttons["stable"]?.text = "[구글] 문장 확정 기다림: ${if (prefs.stableMs == 0) "끔 (구글 판단만)" else "${prefs.stableMs}ms (중간 결과가 이만큼 안 바뀌면 바로 확정)"}"
+        buttons["display"]?.text = "자막 방식: " + if (prefs.displayMode == "focus")
+            "집중 (말하는 중엔 일본어만, 한국어는 확정 때 한 번에)" else "속도 (중간 한국어도 계속 표시)"
+        buttons["dict"]?.text = "이름 사전 (千鳥→치도리 등, 저장소 dict/names.txt): ${if (prefs.useDict) "켬" else "끔"}"
+        buttons["stable"]?.text = "[구글] 문장 확정 기다림: " + when (prefs.stableMs) {
+            -1 -> "자동 (です·ます 끝 0.25초 / けど·て 끝 0.6초 / 그 외 0.4초)"
+            0 -> "끔 (구글 판단만)"
+            else -> "${prefs.stableMs}ms 고정"
+        }
         buttons["clause"]?.text = "[구글] 긴 말은 절(けど·から·です 등) 단위로 먼저 확정: ${if (prefs.clauseLock) "켬" else "끔"}"
         buttons["fastPartial"]?.text = "중간 자막을 기기 안 번역으로 먼저 보이기: ${if (prefs.fastPartial) "켬" else "끔"}"
         buttons["spec"]?.text = "말하는 도중 미리 번역해두기(확정 즉시 표시): ${if (prefs.speculative) "켬" else "끔"}"
