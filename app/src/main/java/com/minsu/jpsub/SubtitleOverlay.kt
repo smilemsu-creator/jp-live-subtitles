@@ -173,7 +173,7 @@ class SubtitleOverlay(private val ctx: Context, private val prefs: Prefs) {
 
     private fun renderDbg() {
         val bars = (level * 400).toInt().coerceIn(0, 10)
-        dbgTv.text = "소리 " + "▮".repeat(bars) + "▯".repeat(10 - bars) + "  " + dbg
+        dbgTv.text = "소리 " + "|".repeat(bars) + ".".repeat(10 - bars) + " " + "%.4f".format(level) + "  " + dbg
         dbgTv.visibility = View.VISIBLE
     }
 

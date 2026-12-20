@@ -36,7 +36,7 @@ class MainActivity : Activity() {
         const val REQ_AUDIO = 3
 
         /** 첫 화면 업데이트 알림 */
-        const val CHANGES = "첫 버전: 기기 재생음 캡처 → 일본어 인식(sherpa-onnx) → 한국어 번역 → 다른 앱 위 자막"
+        const val CHANGES = "b2: 시작할 때 삑 소리로 재생음 캡처 자가진단 + 소리 크기 숫자 표시 (TV 글꼴에서 네모로 보이던 막대 수정)"
     }
 
     private val main = Handler(Looper.getMainLooper())

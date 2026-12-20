@@ -125,6 +125,14 @@ class Pipeline(
         sink.status("🎧 소리 받는 중 (${r.rate}Hz ${r.ch}ch, ${if (projection != null && prefs.source != "mic") "재생음" else "마이크"})", true)
 
         val t0 = System.currentTimeMillis()
+        // 자가진단: 우리 앱이 짧은 '삑' 소리를 내고, 그게 캡처되는지 확인
+        val selfTest = projection != null && prefs.source != "mic"
+        val testStart = t0 + 800
+        val testEnd = t0 + 2300
+        var testPeak = 0f
+        var basePeak = 0f
+        var testReported = !selfTest
+        if (selfTest) Thread({ Thread.sleep(800); beep() }, "beep").start()
         var lastLoud = 0L
         var warnedSilent = false
         var everLoud = false
@@ -153,6 +161,19 @@ class Pipeline(
             }
             accN += mono.size
             val now = System.currentTimeMillis()
+            if (!testReported) {
+                if (now < testStart) basePeak = max(basePeak, peak)
+                else if (now < testEnd) testPeak = max(testPeak, peak)
+                else {
+                    testReported = true
+                    sink.status(
+                        if (testPeak > 0.01f && testPeak > basePeak * 2)
+                            "✅ 자가진단 OK: 캡처 자체는 됨 (삑 ${"%.3f".format(testPeak)}). 무음이면 그 앱이 캡처를 막은 것"
+                        else "❌ 자가진단 실패: 우리 앱 삑 소리도 안 잡힘 (최대 ${"%.4f".format(testPeak)}) → 이 기기에서 재생음 캡처가 막혀 있음",
+                        true
+                    )
+                }
+            }
             if (peak > 0.002f) {
                 lastLoud = now
                 if (!everLoud || warnedSilent) {
@@ -179,6 +200,36 @@ class Pipeline(
         }
         runCatching { r.rec.stop() }
         r.rec.release()
+    }
+
+    /** 1초짜리 880Hz 신호음 (캡처 자가진단용) */
+    private fun beep() {
+        try {
+            val rate = 48000
+            val n = rate
+            val pcm = ShortArray(n)
+            for (i in 0 until n) {
+                val env = minOf(1f, i / 2000f, (n - i) / 2000f)
+                pcm[i] = (Math.sin(2 * Math.PI * 880 * i / rate) * 9000 * env).toInt().toShort()
+            }
+            val t = android.media.AudioTrack.Builder()
+                .setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                .setAudioFormat(AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(rate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                .setTransferMode(android.media.AudioTrack.MODE_STATIC)
+                .setBufferSizeInBytes(n * 2)
+                .build()
+            t.write(pcm, 0, n)
+            t.play()
+            Thread.sleep(1200)
+            t.release()
+        } catch (e: Exception) {
+            sink.status("삑 소리 재생 실패: ${e.message}", true)
+        }
     }
 
     /** 임의 샘플레이트 → 16kHz. 간단한 저역통과(이동평균) + 선형보간. */
