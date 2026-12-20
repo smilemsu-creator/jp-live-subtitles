@@ -1,0 +1,72 @@
+package com.minsu.jpsub
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** 설정값. 버튼을 누를 때마다 다음 값으로 순환한다. */
+class Prefs(ctx: Context) {
+    private val sp: SharedPreferences = ctx.getSharedPreferences("jpsub", Context.MODE_PRIVATE)
+
+    private fun str(key: String, def: String) = sp.getString(key, def) ?: def
+    private fun put(key: String, v: String) = sp.edit().putString(key, v).apply()
+
+    var modelId: String
+        get() = str("model", Models.DEFAULT_ID)
+        set(v) = put("model", v)
+
+    /** mlkit | online | off */
+    var translator: String
+        get() = str("translator", "mlkit")
+        set(v) = put("translator", v)
+
+    /** playback | mic */
+    var source: String
+        get() = str("source", "playback")
+        set(v) = put("source", v)
+
+    var showJa: Boolean
+        get() = sp.getBoolean("showJa", true)
+        set(v) = sp.edit().putBoolean("showJa", v).apply()
+
+    var debug: Boolean
+        get() = sp.getBoolean("debug", true)
+        set(v) = sp.edit().putBoolean("debug", v).apply()
+
+    /** 0 작게, 1 보통, 2 크게, 3 아주 크게 */
+    var fontSize: Int
+        get() = sp.getInt("font", 1)
+        set(v) = sp.edit().putInt("font", v).apply()
+
+    /** 0 아래, 1 위 */
+    var position: Int
+        get() = sp.getInt("pos", 0)
+        set(v) = sp.edit().putInt("pos", v).apply()
+
+    /** 문장 끝으로 보는 침묵 길이(ms) */
+    var silenceMs: Int
+        get() = sp.getInt("silence", 300)
+        set(v) = sp.edit().putInt("silence", v).apply()
+
+    /** 중간 결과 간격(ms), 0이면 끔 */
+    var partialMs: Int
+        get() = sp.getInt("partial", 400)
+        set(v) = sp.edit().putInt("partial", v).apply()
+
+    var threads: Int
+        get() = sp.getInt("threads", 2)
+        set(v) = sp.edit().putInt("threads", v).apply()
+
+    /** 한 문장 최대 길이(초). 길면 강제로 끊는다 */
+    var maxSpeechSec: Int
+        get() = sp.getInt("maxSpeech", 6)
+        set(v) = sp.edit().putInt("maxSpeech", v).apply()
+
+    fun fontSp(): Float = when (fontSize) { 0 -> 20f; 1 -> 28f; 2 -> 36f; else -> 46f }
+    fun fontName(): String = when (fontSize) { 0 -> "작게"; 1 -> "보통"; 2 -> "크게"; else -> "아주 크게" }
+    fun translatorName(): String = when (translator) {
+        "online" -> "구글 온라인 (무료, 품질↑)"
+        "off" -> "끔 (일본어만)"
+        else -> "ML Kit 오프라인"
+    }
+    fun sourceName(): String = if (source == "mic") "마이크" else "기기 재생음 (내부 소리)"
+}

@@ -1,0 +1,140 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  SHERPA_VER: v2.0.4
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  # 음성인식 모델을 sherpa-onnx 공식 릴리스에서 받아 이 저장소의 "models" 릴리스에 올려둔다 (한 번만)
+  models:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mirror models
+        shell: bash
+        run: |
+          set -euo pipefail
+          R=$GITHUB_REPOSITORY
+          if ! gh release view models -R $R >/dev/null 2>&1; then
+            gh release create models -R $R --prerelease --title "models" --notes "음성인식 모델 파일 (앱이 자동으로 받음)"
+          fi
+          gh release view models -R $R --json assets -q '.assets[].name' > have.txt || true
+          echo "== 이미 있는 파일"; cat have.txt
+          BASE=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models
+
+          if ! grep -qx silero_vad.onnx have.txt; then
+            curl -fL --retry 3 -o silero_vad.onnx $BASE/silero_vad.onnx
+            gh release upload models -R $R silero_vad.onnx --clobber
+          fi
+
+          for d in \
+            sherpa-onnx-moonshine-base-ja-quantized-2026-02-27 \
+            sherpa-onnx-moonshine-tiny-ja-quantized-2026-02-27 \
+            sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09 \
+            sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01 ; do
+            if grep -qx "$d.zip" have.txt; then echo "skip $d"; continue; fi
+            echo "== $d"
+            if ! curl -fL --retry 3 -o "$d.tar.bz2" "$BASE/$d.tar.bz2"; then
+              echo "::warning::download failed $d"; continue
+            fi
+            tar xjf "$d.tar.bz2"
+            rm -f "$d.tar.bz2"
+            rm -rf "$d/test_wavs"
+            rm -f "$d"/*.wav "$d"/README* "$d"/*.py "$d"/*.sh
+            # ReazonSpeech: 앱은 int8만 사용 → 큰 fp32 파일 제거
+            rm -f "$d/encoder-epoch-99-avg-1.onnx" "$d/joiner-epoch-99-avg-1.onnx" \
+                  "$d/decoder-epoch-99-avg-1.int8.onnx" "$d/model.onnx"
+            ls -la "$d"
+            (cd "$d" && zip -r "../$d.zip" .)
+            ls -la "$d.zip"
+            gh release upload models -R $R "$d.zip" --clobber
+            rm -rf "$d" "$d.zip"
+          done
+
+  build:
+    runs-on: ubuntu-latest
+    needs: models
+    if: ${{ !cancelled() }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      # 업데이트 덮어쓰기 설치가 되도록 같은 서명 키를 계속 쓴다 (키는 저장소가 아니라 Actions 캐시에만 있음)
+      - name: Restore signing key
+        id: kscache
+        uses: actions/cache@v4
+        with:
+          path: ~/jpsub-ks
+          key: jpsub-signing-key-v1
+
+      - name: Create signing key (first time only)
+        if: steps.kscache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mkdir -p ~/jpsub-ks
+          PW=$(openssl rand -hex 16)
+          echo "$PW" > ~/jpsub-ks/pw
+          keytool -genkeypair -keystore ~/jpsub-ks/release.jks -alias jpsub -keyalg RSA -keysize 2048 \
+            -validity 20000 -storepass "$PW" -keypass "$PW" -dname "CN=jpsub"
+
+      - name: sherpa-onnx native libs
+        shell: bash
+        run: |
+          set -euo pipefail
+          F=sherpa-onnx-${SHERPA_VER}-android.tar.bz2
+          if ! curl -fL --retry 3 -o $F https://github.com/k2-fsa/sherpa-onnx/releases/download/${SHERPA_VER}/$F; then
+            echo "== assets of ${SHERPA_VER}"
+            gh release view ${SHERPA_VER} -R k2-fsa/sherpa-onnx --json assets -q '.assets[].name' | grep -i android || true
+            exit 1
+          fi
+          tar xjf $F
+          for abi in armeabi-v7a arm64-v8a; do
+            mkdir -p app/src/main/jniLibs/$abi
+            cp -v jniLibs/$abi/*.so app/src/main/jniLibs/$abi/
+            # 앱은 JNI만 쓰므로 C/C++ API 라이브러리는 제외 (용량 절약)
+            rm -f app/src/main/jniLibs/$abi/libsherpa-onnx-c-api.so app/src/main/jniLibs/$abi/libsherpa-onnx-cxx-api.so
+          done
+          ls -la app/src/main/jniLibs/*
+
+      - name: Build APK
+        shell: bash
+        run: |
+          set -o pipefail
+          export KS_PATH=$HOME/jpsub-ks/release.jks
+          export KS_PW=$(cat $HOME/jpsub-ks/pw)
+          gradle assembleRelease --stacktrace --no-daemon 2>&1 | tee build.log
+
+      - name: Upload failure log
+        if: failure()
+        shell: bash
+        run: |
+          R=$GITHUB_REPOSITORY
+          gh release view build-log -R $R >/dev/null 2>&1 || \
+            gh release create build-log -R $R --prerelease --title "build-log" --notes "마지막 빌드 실패 로그"
+          tail -c 200000 build.log > build-log.txt 2>/dev/null || echo "no build.log" > build-log.txt
+          gh release upload build-log -R $R build-log.txt --clobber
+
+      - name: Publish release
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp app/build/outputs/apk/release/app-release.apk jpsub.apk
+          ls -la jpsub.apk
+          NOTES=$(grep -o 'CHANGES = "[^"]*"' app/src/main/java/com/minsu/jpsub/MainActivity.kt | sed 's/CHANGES = "//; s/"$//')
+          gh release create "b${GITHUB_RUN_NUMBER}" jpsub.apk -R $GITHUB_REPOSITORY \
+            --title "v0.1.${GITHUB_RUN_NUMBER}" --notes "$NOTES" --latest
