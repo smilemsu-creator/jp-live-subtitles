@@ -35,7 +35,7 @@ class MainActivity : Activity() {
         const val REQ_AUDIO = 3
 
         /** 첫 화면 업데이트 알림 */
-        const val CHANGES = "b8 지연 줄이기: 번역 연결 재사용·미리 연결 / 말하는 도중 미리 번역 → 확정 즉시 표시 / 중간 결과가 안 바뀌면 바로 확정 / 재연결 때 소리 유실 방지 / 말끝→한국어 지연 측정 표시"
+        const val CHANGES = "b9: 긴 말을 절(けど·から·です 등) 단위로 먼저 확정해 흰 자막으로 올림 · 중간 결과 간격(평균/최대 ms) 표시 · b8: 미리 번역·연결 재사용·0.45초 안정 확정·말끝→한국어 지연 표시"
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -127,6 +127,7 @@ class MainActivity : Activity() {
             prefs.stableMs = when (prefs.stableMs) { 300 -> 450; 450 -> 700; 700 -> 0; else -> 300 }
             refresh(); restartHint()
         }
+        btn("clause", "") { prefs.clauseLock = !prefs.clauseLock; refresh(); restartHint() }
         btn("fastPartial", "") { prefs.fastPartial = !prefs.fastPartial; refresh(); restartHint() }
         btn("spec", "") { prefs.speculative = !prefs.speculative; refresh(); restartHint() }
         btn("silence", "") {
@@ -176,6 +177,7 @@ class MainActivity : Activity() {
         buttons["font"]?.text = "글자 크기: ${prefs.fontName()}"
         buttons["pos"]?.text = "자막 위치: ${if (prefs.position == 0) "아래" else "위"}"
         buttons["stable"]?.text = "[구글] 문장 확정 기다림: ${if (prefs.stableMs == 0) "끔 (구글 판단만)" else "${prefs.stableMs}ms (중간 결과가 이만큼 안 바뀌면 바로 확정)"}"
+        buttons["clause"]?.text = "[구글] 긴 말은 절(けど·から·です 등) 단위로 먼저 확정: ${if (prefs.clauseLock) "켬" else "끔"}"
         buttons["fastPartial"]?.text = "중간 자막을 기기 안 번역으로 먼저 보이기: ${if (prefs.fastPartial) "켬" else "끔"}"
         buttons["spec"]?.text = "말하는 도중 미리 번역해두기(확정 즉시 표시): ${if (prefs.speculative) "켬" else "끔"}"
         buttons["silence"]?.text = "[기기 안] 문장 끊는 침묵: ${prefs.silenceMs}ms (짧을수록 빨리 확정)"

@@ -81,6 +81,11 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("stable", 450)
         set(v) = sp.edit().putInt("stable", v).apply()
 
+    /** [구글] 긴 말은 절(けど·から·です 등) 단위로 앞부분을 먼저 확정 */
+    var clauseLock: Boolean
+        get() = sp.getBoolean("clause", true)
+        set(v) = sp.edit().putBoolean("clause", v).apply()
+
     fun fontSp(): Float = when (fontSize) { 0 -> 20f; 1 -> 28f; 2 -> 36f; else -> 46f }
     fun fontName(): String = when (fontSize) { 0 -> "작게"; 1 -> "보통"; 2 -> "크게"; else -> "아주 크게" }
     fun translatorName(): String = when (translator) {

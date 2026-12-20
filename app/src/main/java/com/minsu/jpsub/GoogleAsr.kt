@@ -37,8 +37,13 @@ class GoogleAsr(private val ctx: Context, private val sink: Sink) {
     private var lastFinalInfo = ""
     private var firstAudioAt = 0L
 
+    private var gapSum = 0L
+    private var gapN = 0
+    private var gapMax = 0L
+
     private fun info() {
-        sink.asrInfo("중간결과 ${partials}회 · $lastFinalInfo · 재연결 ${restarts}회")
+        val avg = if (gapN > 0) gapSum / gapN else 0
+        sink.asrInfo("중간결과 ${partials}회 (간격 평균 ${avg}ms·최대 ${gapMax}ms) · $lastFinalInfo · 재연결 ${restarts}회")
     }
 
     fun start() {
@@ -172,6 +177,10 @@ class GoogleAsr(private val ctx: Context, private val sink: Sink) {
             errStreak = 0
             val now = System.currentTimeMillis()
             if (firstPartialAt == 0L) firstPartialAt = now
+            else {
+                val gap = now - lastPartialAt
+                if (gap in 1..5000) { gapSum += gap; gapN++; if (gap > gapMax) gapMax = gap }
+            }
             lastPartialAt = now
             partials++
             if (partials % 5 == 1) info()

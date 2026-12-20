@@ -150,7 +150,39 @@ class SubtitleService : Service(), Sink {
         main.post { onRecognized(id, ja, isFinal) }
     }
 
-    private fun onRecognized(id: Long, ja: String, isFinal: Boolean) {
+    // ---- 절 단위 먼저 확정 (구글 인식) ----
+    private var clSeg = -1L
+    private var clLocked = ""
+    private var clPart = 0
+    private val clauseRe = Regex("(けれども|けれど|けども|けど|ですけど|ですが|ますが|でしたが|ましたが|ながら|ので|のに|から|たら|ですね|ますね|ですよ|ますよ|でした|ました|ません|です|ます|よね|[、。！？!?])")
+
+    private fun onRecognized(segId: Long, jaRaw: String, isFinal: Boolean) {
+        if (prefs.engine != "google") { onUnit(segId * 100, jaRaw, isFinal, true); return }
+        if (segId != clSeg) { clSeg = segId; clLocked = ""; clPart = 0 }
+        var rest = if (clLocked.isNotEmpty() && jaRaw.startsWith(clLocked)) jaRaw.substring(clLocked.length) else jaRaw
+        if (!isFinal && prefs.clauseLock && prefs.translator != "off") {
+            // 경계 뒤에 4글자 이상 더 들어왔으면(=앞부분이 더 안 바뀜) 경계까지 확정
+            var cut = -1
+            for (m in clauseRe.findAll(rest)) {
+                val end = m.range.last + 1
+                if (end >= 6 && rest.length - end >= 4) cut = end
+            }
+            if (cut > 0) {
+                val chunk = rest.substring(0, cut)
+                val uid = segId * 100 + clPart
+                clLocked += chunk
+                clPart++
+                overlay?.setJa(uid, chunk, true)
+                confirm(uid, chunk, measure = false)
+                rest = rest.substring(cut)
+            }
+        }
+        if (rest.isBlank()) return
+        onUnit(segId * 100 + clPart, rest.trim(), isFinal, true)
+        if (isFinal) { clLocked = ""; clPart = 0; clSeg = -1 }
+    }
+
+    private fun onUnit(id: Long, ja: String, isFinal: Boolean, @Suppress("UNUSED_PARAMETER") x: Boolean) {
         val ov = overlay
         val tr = translator ?: return
         if (isFinal) {
@@ -181,7 +213,7 @@ class SubtitleService : Service(), Sink {
         updateDebug()
     }
 
-    private fun confirm(id: Long, ja: String) {
+    private fun confirm(id: Long, ja: String, measure: Boolean = true) {
         finalized[id] = normJa(ja)
         if (finalized.size > 50) finalized.keys.sorted().take(25).forEach { finalized.remove(it) }
         translator?.final(ja) { ko, trMs, _ ->
@@ -189,7 +221,7 @@ class SubtitleService : Service(), Sink {
                 if (finalized[id] != normJa(ja)) return@post // 그 사이 말이 이어져 문장이 바뀜
                 lastTrMs = trMs
                 overlay?.setKo(id, ko, true)
-                markLatency()
+                if (measure) markLatency()
                 updateDebug()
                 if (overlay?.isShown != true) showToast(ko, true)
             }
