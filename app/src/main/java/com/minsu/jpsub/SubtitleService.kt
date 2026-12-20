@@ -154,7 +154,7 @@ class SubtitleService : Service(), Sink {
     }
 
     private fun updateDebug() {
-        overlay?.setDebug("인식 ${lastAsrMs}ms (RTF ${"%.2f".format(lastRtf)}) · 번역 ${if (lastTrMs < 0) "-" else "${lastTrMs}ms"}")
+        overlay?.setDebug("${if (android.os.Process.is64Bit()) "64bit" else "32bit"} · 인식 ${lastAsrMs}ms (RTF ${"%.2f".format(lastRtf)}) · 번역 ${if (lastTrMs < 0) "-" else "${lastTrMs}ms"}")
     }
 
     private fun showToast(msg: String, long: Boolean) {

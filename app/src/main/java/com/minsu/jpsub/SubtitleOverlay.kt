@@ -60,6 +60,8 @@ class SubtitleOverlay(private val ctx: Context, private val prefs: Prefs) {
             if (bold) typeface = Typeface.DEFAULT_BOLD
             setShadowLayer(6f, 0f, 2f, Color.BLACK)
             setPadding((14 * dp).toInt(), (3 * dp).toInt(), (14 * dp).toInt(), (3 * dp).toInt())
+            // 화면 밖으로 안 나가게 너비 제한 → 자동 줄바꿈
+            maxWidth = (ctx.resources.displayMetrics.widthPixels * 0.86).toInt()
         }
 
         prevTv = tv(fs * 0.78f, Color.parseColor("#CCCCCC"), false).apply { visibility = View.GONE }

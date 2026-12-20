@@ -35,7 +35,7 @@ class MainActivity : Activity() {
         const val REQ_AUDIO = 3
 
         /** 첫 화면 업데이트 알림 */
-        const val CHANGES = "b4: 앱 안 업데이트 방식 변경(파싱 오류 수정) · b3: 느리면 중간 자막 자동 끔, CPU 코어 기본 4, 번역 상태 토스트, 삑 소리 캡처 자가진단"
+        const val CHANGES = "b5: 긴 자막이 화면 밖으로 나가던 것 → 자동 줄바꿈, 디버그에 32/64bit 표시 · b4: 앱 안 업데이트 수정"
     }
 
     private val main = Handler(Looper.getMainLooper())
