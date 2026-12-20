@@ -59,7 +59,7 @@ class SubTranslator(private val mode: String) {
             val t0 = System.currentTimeMillis()
             val hit = synchronized(cache) { cache[text] }
             var err = ""
-            val out = hit ?: try { doTranslate(text) } catch (e: Exception) { err = e.message ?: e.toString(); null }
+            val out = hit ?: try { doTranslate(text, isFinal) } catch (e: Exception) { err = e.message ?: e.toString(); null }
             if (out.isNullOrBlank()) {
                 val now = System.currentTimeMillis()
                 if (now - lastErrAt > 10_000) {
@@ -74,8 +74,10 @@ class SubTranslator(private val mode: String) {
         }
     }
 
-    private fun doTranslate(text: String): String {
-        if (mode == "online" && System.currentTimeMillis() > onlineFailUntil) {
+    private fun doTranslate(text: String, isFinal: Boolean): String {
+        // 온라인 모드: 중간 결과는 기기 안(ML Kit, 빠름), 확정 문장만 구글(품질)
+        val useOnline = mode == "online" && (isFinal || !mlkitReady)
+        if (useOnline && System.currentTimeMillis() > onlineFailUntil) {
             try {
                 return online(text)
             } catch (e: Exception) {

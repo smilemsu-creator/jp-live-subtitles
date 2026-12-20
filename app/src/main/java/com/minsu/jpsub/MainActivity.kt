@@ -35,7 +35,7 @@ class MainActivity : Activity() {
         const val REQ_AUDIO = 3
 
         /** 첫 화면 업데이트 알림 */
-        const val CHANGES = "b6: 인식 엔진 '구글 온라인' 추가(기본) — 캡처한 소리를 구글 음성인식에 직접 넣어 크롬캐스트 CPU 없이 실시간 인식 · b5: 자막 줄바꿈"
+        const val CHANGES = "b7: 구글 온라인 번역 모드에서 중간 자막은 기기 안 번역(빠름), 확정 문장만 구글 · 구글 인식 진단 표시(중간결과 횟수/확정 지연/재연결) · b6: 구글 온라인 인식"
     }
 
     private val main = Handler(Looper.getMainLooper())

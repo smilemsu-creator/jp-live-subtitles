@@ -32,6 +32,14 @@ class GoogleAsr(private val ctx: Context, private val sink: Sink) {
     private var errStreak = 0
     private var lastErrToast = 0L
     private var sessionStart = 0L
+    private var restarts = 0
+    private var partials = 0
+    private var lastFinalInfo = ""
+    private var firstAudioAt = 0L
+
+    private fun info() {
+        sink.asrInfo("중간결과 ${partials}회 · $lastFinalInfo · 재연결 ${restarts}회")
+    }
 
     fun start() {
         running = true
@@ -97,6 +105,7 @@ class GoogleAsr(private val ctx: Context, private val sink: Sink) {
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 300L)
         }
         sessionStart = System.currentTimeMillis()
+        restarts++
         try {
             sr?.startListening(i)
         } catch (e: Exception) {
@@ -120,7 +129,9 @@ class GoogleAsr(private val ctx: Context, private val sink: Sink) {
         segId++
         val ms = if (lastPartialAt > 0) now - lastPartialAt else 0
         val dur = if (firstPartialAt > 0) (now - firstPartialAt) / 1000f else 0f
+        lastFinalInfo = "마지막 글자→확정 ${ms}ms"
         sink.recognized(segId, text, true, ms, dur)
+        info()
         firstPartialAt = 0; lastPartialAt = 0
     }
 
@@ -140,6 +151,8 @@ class GoogleAsr(private val ctx: Context, private val sink: Sink) {
             val now = System.currentTimeMillis()
             if (firstPartialAt == 0L) firstPartialAt = now
             lastPartialAt = now
+            partials++
+            if (partials % 5 == 1) info()
             sink.recognized(segId + 1, t, false, 0, 0f)
         }
 

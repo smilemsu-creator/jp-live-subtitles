@@ -26,6 +26,8 @@ interface Sink {
     fun level(rms: Float)
     /** id: 문장 번호, ja: 인식된 일본어, isFinal: 문장 끝 확정 여부, ms: 인식에 걸린 시간 */
     fun recognized(id: Long, ja: String, isFinal: Boolean, ms: Long, audioSec: Float)
+    /** 구글 인식 진단 정보 */
+    fun asrInfo(s: String) {}
 }
 
 /**
