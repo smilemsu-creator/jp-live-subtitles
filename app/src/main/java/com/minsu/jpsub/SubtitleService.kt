@@ -240,15 +240,29 @@ class SubtitleService : Service(), Sink {
         }
     }
 
+    private var lastGoodLat = -1L
     private fun confirm(id: Long, ja: String, measure: Boolean = true) {
         finalized[id] = normJa(ja)
         if (finalized.size > 50) finalized.keys.sorted().take(25).forEach { finalized.remove(it) }
-        translator?.final(ja) { ko, trMs, _ ->
+        val tConfirm = System.currentTimeMillis()
+        var drafted = false
+        translator?.final(ja, draft = { ko, _ ->
+            // 구글 번역보다 먼저 온 기기 안 번역: 일단 보여주고, 구글 번역이 오면 교체
+            main.post {
+                if (finalized[id] != normJa(ja)) return@post
+                overlay?.setKo(id, ko, false)
+                if (measure && !drafted) { drafted = true; markLatency() }
+                updateDebug()
+            }
+        }) { ko, trMs, _ ->
             main.post {
                 if (finalized[id] != normJa(ja)) return@post // 그 사이 말이 이어져 문장이 바뀜
                 lastTrMs = trMs
                 overlay?.setKo(id, ko, true)
-                if (measure) markLatency()
+                if (measure) {
+                    if (!drafted) markLatency()
+                    if (lastPartialAtMs > 0) lastGoodLat = System.currentTimeMillis() - lastPartialAtMs
+                }
                 updateDebug()
                 if (overlay?.isShown != true) showToast(ko, true)
             }
@@ -269,7 +283,8 @@ class SubtitleService : Service(), Sink {
 
     private fun updateDebug() {
         val tr = translator
-        val lat = if (lastLatency < 0) "-" else "${lastLatency}ms (평균 ${if (latencyN > 0) latencySum / latencyN else 0})"
+        val lat = if (lastLatency < 0) "-" else "${lastLatency}ms (평균 ${if (latencyN > 0) latencySum / latencyN else 0})" +
+            (if (lastGoodLat >= 0) " · 정식 ${lastGoodLat}ms" else "")
         val hit = (if (tr != null && tr.finals > 0) " · 미리번역 적중 ${tr.cacheHits}/${tr.finals}" else "") +
             (if (tr != null) " · 구글번역 ${tr.onlineCalls}회" else "")
         overlay?.setDebug(if (prefs.engine == "google") "말끝→한국어 $lat$hit · 번역 ${if (lastTrMs < 0) "-" else "${lastTrMs}ms"}\n구글 $asrInfoStr" else "${if (android.os.Process.is64Bit()) "64bit" else "32bit"} · 인식 ${lastAsrMs}ms (RTF ${"%.2f".format(lastRtf)}) · 번역 ${if (lastTrMs < 0) "-" else "${lastTrMs}ms"}")

@@ -35,7 +35,7 @@ class MainActivity : Activity() {
         const val REQ_AUDIO = 3
 
         /** 첫 화면 업데이트 알림 */
-        const val CHANGES = "b10: 집중 모드(기본) · 문장 끝 자동 판단(です 0.25초/けど 0.6초) · 이름 사전(千鳥→치도리 등)+인식 힌트 · 구글 번역 막힘 방지(미리 번역 1초 1회, 분당 40회, 막히면 5분 기기 안 번역)"
+        const val CHANGES = "b11: 지연 줄이기 — ①확정 때 기기 안 번역을 먼저 띄우고 구글 번역이 오면 교체(노란 글씨→흰 글씨) ②말이 잠깐 멈춘 순간 바로 미리 번역(적중률↑, 확정과 호출 공유) ③번역 호출 병렬화. 디버그줄에 '정식 ○ms' 추가"
     }
 
     private val main = Handler(Looper.getMainLooper())

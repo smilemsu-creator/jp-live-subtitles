@@ -16,9 +16,9 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * 일본어 → 한국어 번역. 지연을 줄이는 장치:
  *  1) 연결 재사용 + 미리 연결(워밍업): 매번 TLS 연결을 새로 맺지 않음
- *  2) 추측 번역: 말하는 도중(중간 결과)에 미리 구글 번역을 돌려 캐시에 넣어둠
- *     → 문장이 확정됐을 때 같은 문장이면 즉시(0ms) 표시
- *  3) 중간 결과는 기기 안(ML Kit)으로 빠르게 먼저 보여줌 (온라인 모드일 때)
+ *  2) 추측 번역: 말이 잠깐 멈춘 순간(STABLE_MS 동안 안 바뀜)의 문장을 바로 구글 번역
+ *     → 곧 이어질 확정 때 같은 문장이면 이미 진행 중/완료라서 기다림이 줄어듦 (진행 중인 호출은 확정과 공유)
+ *  3) 확정 때: 기기 안(ML Kit) 번역을 먼저 띄우고(≈0.1~0.3초), 구글 번역이 오면 그걸로 교체
  */
 class SubTranslator(private val mode: String, private val prefs: Prefs) {
 
@@ -32,7 +32,8 @@ class SubTranslator(private val mode: String, private val prefs: Prefs) {
         private set
 
     private val fastExec = Executors.newSingleThreadExecutor()       // ML Kit 중간 번역
-    private val specExec = Executors.newSingleThreadExecutor()       // 추측(온라인) 번역
+    private val specExec = Executors.newFixedThreadPool(2)            // 추측(온라인) 번역
+    private val draftExec = Executors.newSingleThreadExecutor()      // 확정 때 먼저 보여줄 기기 안 번역
     private val finalExec = Executors.newSingleThreadExecutor()      // 확정 문장 번역
     private val timer = Executors.newSingleThreadScheduledExecutor() // 연결 유지
     private val latestFast = AtomicLong(0)
@@ -51,10 +52,9 @@ class SubTranslator(private val mode: String, private val prefs: Prefs) {
     @Volatile var dict: NameDict? = null
     private fun pre(t: String) = dict?.apply(t) ?: t
 
-    // 무료 구글 번역이 막히지 않게: 미리 번역은 1초에 1번, 전체는 분당 40번까지
-    @Volatile private var lastSpecAt = 0L
-    @Volatile private var lastSpecLen = 0
+    // 무료 구글 번역이 막히지 않게: 미리 번역은 '말이 멈춘 순간'에만, 전체는 분당 40번까지
     private val callTimes = java.util.ArrayDeque<Long>()
+    private val STABLE_MS = 130L
     class RateCap : Exception("분당 호출 한도")
     @Volatile var onlineCalls = 0; private set
 
@@ -110,44 +110,52 @@ class SubTranslator(private val mode: String, private val prefs: Prefs) {
                 if (latestFast.get() == id) cb(out, System.currentTimeMillis() - t0)
             }
         }
-        // 추측 번역(온라인): 확정 문장이 같으면 바로 쓰려고 미리 받아둠
-        //  - 일본어가 4글자 이상 늘었거나, 0.25초 동안 안 바뀌었을 때만
-        //  - 그래도 1초에 1번까지
+        // 추측 번역(온라인): 말이 STABLE_MS 동안 안 바뀐 순간의 문장을 번역해 둠.
+        //  (예전엔 1초 1회 제한 때문에 '마지막 문장'이 자주 빠져서 적중이 2/10밖에 안 됐음)
         if (mode == "online" && prefs.speculative) {
             latestSpec.set(id)
-            if (text.length < lastSpecLen) lastSpecLen = 0 // 새 문장
-            val now = System.currentTimeMillis()
             val run = Runnable {
-                if (latestSpec.get() != id) return@Runnable
+                if (latestSpec.get() != id) return@Runnable          // 그 사이 말이 더 이어짐
                 if (System.currentTimeMillis() < onlineFailUntil) return@Runnable
-                if (System.currentTimeMillis() - lastSpecAt < 1000) return@Runnable
                 if (cached(text) != null) return@Runnable
-                if (recentCalls() >= 30) return@Runnable // 확정 문장용으로 10번은 남겨둠
-                lastSpecAt = System.currentTimeMillis(); lastSpecLen = text.length
+                if (recentCalls() >= 34) return@Runnable             // 확정 문장용으로 6번은 남겨둠
                 specExec.execute {
                     val t0 = System.currentTimeMillis()
-                    val out = try { online(text) } catch (e: Exception) { netFail(e); null } ?: return@execute
+                    val out = try { onlineShared(text) } catch (e: Exception) { netFail(e); null } ?: return@execute
                     synchronized(goodCache) { goodCache[norm(text)] = out }
                     if (showPartial && !useFast && latestSpec.get() == id) cb(out, System.currentTimeMillis() - t0)
                 }
             }
-            if (text.length - lastSpecLen >= 4 && now - lastSpecAt >= 1000) run.run()
-            else timer.schedule(run, 250, TimeUnit.MILLISECONDS)
+            timer.schedule(run, STABLE_MS, TimeUnit.MILLISECONDS)
         }
     }
 
-    /** 확정 문장 번역. cb(ko, ms, fromCache) */
-    fun final(text: String, cb: (String, Long, Boolean) -> Unit) {
+    /**
+     * 확정 문장 번역. cb(ko, ms, fromCache) = 정식(구글/최종) 번역.
+     * draft: 온라인 모드에서 구글 번역보다 먼저 도착하는 기기 안(ML Kit) 임시 번역 (구글이 먼저 오면 안 불림)
+     */
+    fun final(text: String, draft: ((String, Long) -> Unit)? = null, cb: (String, Long, Boolean) -> Unit) {
         if (mode == "off") return
         finals++
         cached(text)?.let { cacheHits++; cb(it, 0, true); return }
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        val t00 = System.currentTimeMillis()
+        if (draft != null && mode == "online" && mlkitReady) {
+            draftExec.execute {
+                if (done.get()) return@execute
+                val out = synchronized(fastCache) { fastCache[text] }
+                    ?: runCatching { Tasks.await(mlkit.translate(pre(text)), 3, TimeUnit.SECONDS) }.getOrNull()
+                if (out.isNullOrBlank() || done.get()) return@execute
+                draft(out, System.currentTimeMillis() - t00)
+            }
+        }
         finalExec.execute {
-            cached(text)?.let { cacheHits++; cb(it, 0, true); return@execute }
+            cached(text)?.let { done.set(true); cacheHits++; cb(it, 0, true); return@execute }
             val t0 = System.currentTimeMillis()
             var err = ""
             var out: String? = null
             if (mode == "online" && System.currentTimeMillis() > onlineFailUntil) {
-                out = try { online(text) } catch (e: Exception) { netFail(e); null }
+                out = try { onlineShared(text) } catch (e: Exception) { netFail(e); null }
             }
             if (out.isNullOrBlank()) {
                 out = try { Tasks.await(mlkit.translate(pre(text)), 4, TimeUnit.SECONDS) } catch (e: Exception) { err = e.message ?: e.toString(); null }
@@ -161,6 +169,7 @@ class SubTranslator(private val mode: String, private val prefs: Prefs) {
                 return@execute
             }
             synchronized(goodCache) { goodCache[norm(text)] = out }
+            done.set(true)
             cb(out, System.currentTimeMillis() - t0, false)
         }
     }
@@ -181,6 +190,23 @@ class SubTranslator(private val mode: String, private val prefs: Prefs) {
         val now = System.currentTimeMillis()
         while (callTimes.isNotEmpty() && now - callTimes.first > 60_000) callTimes.removeFirst()
         callTimes.size
+    }
+
+    /** 같은 문장을 이미 번역 중이면(추측 번역) 그 결과를 같이 기다림 → 중복 호출 없이 더 일찍 끝남 */
+    private val inflight = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<String>>()
+    private fun onlineShared(text: String): String {
+        val k = norm(text)
+        val mine = java.util.concurrent.CompletableFuture<String>()
+        val other = inflight.putIfAbsent(k, mine)
+        if (other != null) {
+            try { return other.get(4, TimeUnit.SECONDS) }
+            catch (e: java.util.concurrent.ExecutionException) { throw (e.cause as? Exception) ?: e }
+        }
+        try {
+            val r = online(text); mine.complete(r); return r
+        } catch (e: Exception) {
+            mine.completeExceptionally(e); throw e
+        } finally { inflight.remove(k) }
     }
 
     private fun online(text: String): String {
@@ -216,7 +242,7 @@ class SubTranslator(private val mode: String, private val prefs: Prefs) {
     }
 
     fun close() {
-        fastExec.shutdownNow(); specExec.shutdownNow(); finalExec.shutdownNow(); timer.shutdownNow()
+        fastExec.shutdownNow(); specExec.shutdownNow(); draftExec.shutdownNow(); finalExec.shutdownNow(); timer.shutdownNow()
         mlkit.close()
     }
 }
